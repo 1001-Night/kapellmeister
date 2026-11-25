@@ -141,6 +141,16 @@ func failedWorkloadCheck(name string, err error) CheckResult {
 	}
 }
 
+func podReadyCondition(pod *corev1.Pod) *corev1.PodCondition {
+	for i := range pod.Status.Conditions {
+		condition := &pod.Status.Conditions[i]
+		if condition.Type == corev1.PodReady {
+			return condition
+		}
+	}
+	return nil
+}
+
 func checkPod(pod *corev1.Pod) CheckResult {
 	check := CheckResult{
 		Section: "Pods",
@@ -153,19 +163,12 @@ func checkPod(pod *corev1.Pod) CheckResult {
 		problems = append(problems, "phase="+string(pod.Status.Phase))
 	}
 
-	ready := false
-	readyProblem := "not Ready"
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type != corev1.PodReady {
-			continue
+	ready := podReadyCondition(pod)
+	if ready == nil || ready.Status != corev1.ConditionTrue {
+		readyProblem := "not Ready"
+		if ready != nil && ready.Message != "" {
+			readyProblem += ": " + ready.Message
 		}
-		ready = condition.Status == corev1.ConditionTrue
-		if !ready && condition.Message != "" {
-			readyProblem += ": " + condition.Message
-		}
-		break
-	}
-	if !ready {
 		problems = append(problems, readyProblem)
 	}
 	statuses := make([]corev1.ContainerStatus, 0,
