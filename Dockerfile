@@ -6,11 +6,13 @@ ARG REVISION
 LABEL org.opencontainers.image.source="$SOURCE" \
       org.opencontainers.image.revision="$REVISION"
 
-RUN mkdir /work && chown 65532:65532 /work
+RUN mkdir -p /home/kapellmeister /work \
+    && chown 65532:65532 /home/kapellmeister /work
 
 COPY --chown=65532:65532 --chmod=0755 dist/kapellmeister-linux-amd64 /usr/local/bin/kapellmeister
 
 USER 65532:65532
+ENV HOME=/home/kapellmeister
 WORKDIR /work
 
 ENTRYPOINT ["/usr/local/bin/kapellmeister"]
