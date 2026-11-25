@@ -15,7 +15,10 @@ import (
 	helmkube "helm.sh/helm/v3/pkg/kube"
 )
 
-const warningEventWindow = 15 * time.Minute
+const (
+	warningEventWindow      = 15 * time.Minute
+	readyPodUnhealthyWindow = 2 * time.Minute
+)
 
 type eventTarget struct {
 	Namespace string
@@ -30,6 +33,7 @@ func (c *Client) verifyEvents(
 ) []CheckResult {
 	targets := make(map[eventTarget]struct{})
 	namespaces := make(map[string]struct{})
+	runningReadyPods := make(map[eventTarget]struct{})
 
 	for _, resource := range resources {
 		addEventTarget(targets, namespaces, eventTarget{
@@ -56,11 +60,16 @@ func (c *Client) verifyEvents(
 	}
 
 	for _, pod := range pods {
-		addEventTarget(targets, namespaces, eventTarget{
+		target := eventTarget{
 			Namespace: pod.Namespace,
 			Kind:      "Pod",
 			Name:      pod.Name,
-		})
+		}
+		addEventTarget(targets, namespaces, target)
+		ready := podReadyCondition(&pod)
+		if pod.Status.Phase == corev1.PodRunning && ready != nil && ready.Status == corev1.ConditionTrue {
+			runningReadyPods[target] = struct{}{}
+		}
 
 		for _, owner := range pod.OwnerReferences {
 			addEventTarget(targets, namespaces, eventTarget{
@@ -71,6 +80,9 @@ func (c *Client) verifyEvents(
 		}
 	}
 
+	now := time.Now()
+	warningCutoff := now.Add(-warningEventWindow)
+	unhealthyCutoff := now.Add(-readyPodUnhealthyWindow)
 	var warnings []corev1.Event
 	for namespace := range namespaces {
 		events, err := c.KubeClient.CoreV1().Events(namespace).List(
@@ -90,7 +102,8 @@ func (c *Client) verifyEvents(
 			if event.Type != corev1.EventTypeWarning {
 				continue
 			}
-			if eventTimestamp(event).Before(time.Now().Add(-warningEventWindow)) {
+			timestamp := eventTimestamp(event)
+			if timestamp.Before(warningCutoff) {
 				continue
 			}
 
@@ -102,9 +115,14 @@ func (c *Client) verifyEvents(
 			if target.Namespace == "" {
 				target.Namespace = event.Namespace
 			}
-			if _, ok := targets[target]; ok {
-				warnings = append(warnings, event)
+			if _, ok := targets[target]; !ok {
+				continue
 			}
+			if _, ok := runningReadyPods[target]; ok &&
+				event.Reason == "Unhealthy" && timestamp.Before(unhealthyCutoff) {
+				continue
+			}
+			warnings = append(warnings, event)
 		}
 	}
 
@@ -112,7 +130,7 @@ func (c *Client) verifyEvents(
 		return []CheckResult{{
 			Section: "Events",
 			Name:    "Warnings",
-			Detail:  fmt.Sprintf("none in the last %s", warningEventWindow),
+			Detail:  fmt.Sprintf("no relevant warnings in the last %s", warningEventWindow),
 			Status:  CheckPassed,
 		}}
 	}
