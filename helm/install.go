@@ -8,6 +8,8 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/release"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"gitlab.com/1001n/kapellmeister/config"
 )
@@ -55,15 +57,19 @@ func (c *Client) Install(
 
 	rel, err := install.RunWithContext(ctx, ch, values)
 	if err != nil {
+		installErr := fmt.Errorf("install release: %w", err)
+		if _, terminating := apierrors.StatusCause(err, corev1.NamespaceTerminatingCause); terminating {
+			installErr = errors.Join(namespaceTerminatingError(c.Options.Namespace), installErr)
+		}
 		if namespaceCreated {
-			if cleanupErr := c.deleteOwnedNamespace(ctx); cleanupErr != nil {
+			if _, cleanupErr := c.deleteOwnedNamespace(ctx); cleanupErr != nil {
 				return nil, errors.Join(
-					fmt.Errorf("install release: %w", err),
+					installErr,
 					fmt.Errorf("cleanup namespace: %w", cleanupErr),
 				)
 			}
 		}
-		return nil, fmt.Errorf("install release: %w", err)
+		return nil, installErr
 	}
 
 	return rel, nil
