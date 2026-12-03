@@ -38,8 +38,12 @@ func (c *Client) Uninstall(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("uninstall release: %w", err)
 	}
-	if err := c.deleteOwnedNamespace(ctx); err != nil {
+	namespace, err := c.deleteOwnedNamespace(ctx)
+	if err != nil {
 		return err
+	}
+	if namespace != nil {
+		return c.waitForNamespaceDeletion(ctx, namespace)
 	}
 
 	return nil
