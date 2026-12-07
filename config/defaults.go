@@ -24,7 +24,7 @@ func DefaultOptions() Options {
 	return Options{
 		Namespace: "kapellmeister",
 		Release:   "kapellmeister",
-		Version:   "0.6.0",
+		Version:   "0.7.0",
 		Timeout:   5 * time.Minute,
 	}
 }
